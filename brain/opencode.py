@@ -13,6 +13,7 @@ import datetime
 import spacy
 from core.herramientas_crud import Herramientas
 from core.errores import obtener_error
+from .numeros import operador
 
 nlp = spacy.load("es_core_news_sm")
 # instancia compartida de música (singleton)
@@ -118,6 +119,7 @@ class peticion:
         self.clasificacion = Clasificador()
         self.accionador = Herramientas()
         self.handler = obtener_error
+        self.numerador = operador()
 
         with open(CONFIG_PATH, "r", encoding="utf-8") as f:
             config = json.load(f)
@@ -246,11 +248,8 @@ class peticion:
                     cmd = ["mv", f"{utilidad_script[2]}", f"{utilidad_script[6]}"]
                     await asyncio.to_thread(subprocess.run, cmd)
         if "1x1x1Polo0700" in self.output:
-            letraF = ""
-            if self.output.endswith("1"):
-                letraF = "1"
-
-            if self.output.endswith(letraF):
+            numero = self.numerador.calculador(self.output, None)
+            if not self.output.endswith(numero) or not numero:
                 cmd = [
                     "opencode.cmd",
                     "run",

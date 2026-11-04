@@ -25,4 +25,5 @@
 | 21-Jun-2026 |  20 |  **Sonido de salida + limpieza**: Procesamiento con EQ (bandstop), compresión RMS, reverb convolución, fade. Fix del None en yartis.py. Push a git. Limpieza de archivos base (public/, pruebas).  |
 | 28-Jun-2026 |  21 |  **OpenCode obedece al fin**: SISTEMA sin personalidad en una linea, AGENTS.md sin prompt de perfiles, separador `---` en el prompt. Responde `0x0x0Polo0700` correctamente.  |
 | 14-Jul-2026 |  22 |  **Roadmap V4-V7 documentado**: Visión completa de autoaprendizaje, Excalidraw interactivo, renderizado de video on-demand, y plataforma de notas. Archivo `ROADMAP.md` creado.  |
+| 04-Nov-2026 |  1 |  **Retoma tras 3 meses**: mapeo completo de funciones, renombres en Rust (`SecYar` → `PasswordManager`, funciones de cripto y WS), 3 `invoke` del frontend sincronizados, `ESTADO.md` trackeado. Tests 13/13. Pendiente: E0308 de `save_password`, `decrypt_password`, origen de `aes_key`.  |
 

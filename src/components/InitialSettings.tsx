@@ -15,7 +15,7 @@ function InitialSettings({ onFinish }: { onFinish: () => void }) {
       alert("Las contraseñas no coinciden");
       return;
     }
-    await invoke("save_picker", { usuario, picker: password });
+    await invoke("save_password", { usuario, password });
     setStep("done");
   };
 

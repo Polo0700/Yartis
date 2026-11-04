@@ -21,7 +21,7 @@ function Inicio() {
           ></input>
           <button
             className="btn-input-inicio"
-            onClick={() => invoke("enviar_msg", { msg })}
+            onClick={() => invoke("send_to_python", { msg })}
           >
             a
           </button>

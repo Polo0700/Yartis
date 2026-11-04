@@ -118,7 +118,7 @@ function Ajustes({
             />
           </label>
           <button
-            onClick={() => invoke("verify_picker", { password, usuario })}
+            onClick={() => invoke("verify_password", { password, usuario })}
           >
             Guardar contraseña
           </button>

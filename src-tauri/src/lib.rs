@@ -25,7 +25,7 @@ use argon2::{
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   tauri::Builder::default()
-    .invoke_handler(tauri::generate_handler![ping, enviar_msg])
+    .invoke_handler(tauri::generate_handler![ping, send_to_python, save_password])
     .plugin(tauri_plugin_shell::init())
     .plugin(tauri_plugin_os::init())
     .setup(|app| {
@@ -86,7 +86,7 @@ pub fn run() {
       tauri::async_runtime::spawn(async move {
         // tomar la conexion 
         let connect = loop { 
-          match connection(handle.clone()).await{ 
+          match connect_websocket(handle.clone()).await{ 
             Ok(con) => break con,
             Err(e) => {
               eprint!("cannot connect {}, we are retrying",e);
@@ -99,7 +99,7 @@ pub fn run() {
 
         loop {
           let mut c = connect.lock().await;
-          c.get().await;
+          c.forward_to_frontend().await;
         }
       });
       Ok(())
@@ -118,12 +118,12 @@ struct Connect {
   lectura: WsStream,
   handle: tauri::AppHandle,
 }
-  async fn connection(handle: tauri::AppHandle)->Result<Connect, String>{
-    let connection = match connect_async("ws://localhost:8765").await{
+  async fn connect_websocket(handle: tauri::AppHandle)->Result<Connect, String>{
+    let ws = match connect_async("ws://localhost:8765").await{
       Ok((con,_res) ) => con,
       Err(e) => return Err(format!("cannot connec: {}",e)),
     };
-    let (send, get) = connection.split();
+    let (send, get) = ws.split();
     Ok(Connect{
       escritura: send, 
       lectura: get,
@@ -136,10 +136,10 @@ fn ping() -> String {
 }
 impl Connect {
 
-  async fn send(&mut self, msg:Message)-> Result<(), String>{
+  async fn send_text(&mut self, msg:Message)-> Result<(), String>{
     self.escritura.send(msg).await.map_err(|e| format!("Error al enviar mensaje: {}", e))
   }
-  async fn get(&mut self){
+  async fn forward_to_frontend(&mut self){
     while let Some(msg) = self.lectura.next().await{
       if let Ok(Message::Text(texto)) = msg {
         let texto_string = texto.to_string();
@@ -151,69 +151,79 @@ impl Connect {
   }
 }
 #[tauri::command]
-async fn enviar_msg(estado: tauri::State<'_, Arc<Mutex<Connect>>>, msg: String) -> Result<(), String> {
-  let mut envio = estado.lock().await;
-  envio.send(Message::Text(msg.into())).await.map_err(|e| format!("Error al enviar mensaje: {}", e))?;
+async fn send_to_python(estado: tauri::State<'_, Arc<Mutex<Connect>>>, msg: String) -> Result<(), String> {
+  let mut conn = estado.lock().await;
+  conn.send_text(Message::Text(msg.into())).await.map_err(|e| format!("Error al enviar mensaje: {}", e))?;
   Ok(())
 }
-struct SecYar{
-  pickerp: String,
+struct PasswordManager{
+  password: String,
   user: String,
-  saltk: Vec<u8>,
-  pickers: String,
+  aes_key: Vec<u8>,
+  stored_hash: String,
 }
-impl SecYar {
-  fn new(usuario: String) -> Self {
+impl PasswordManager {
+  fn new(user: String) -> Self {
     Self {
-      pickerp: String::new(),
-      user: usuario,
-      saltk: Vec::new(),
-      pickers: String::new(),
+      password: String::new(),
+      user: user,
+      aes_key: Vec::new(),
+      stored_hash: String::new(),
     }
   }
-  fn picker(&mut self, password: String, usuario: String ) -> Result<String, String> {
-    self.pickerp = password.clone();
-    self.user = usuario.clone();
+  fn hash_password(&mut self, password: String, user: String ) -> Result<String, String> {
+    self.password = password.clone();
+    self.user = user.clone();
     let salt = SaltString::generate(&mut OsRng);
     let argon2 = Argon2::default();
-    let picker = argon2.hash_password(password.as_bytes(), &salt).map_err(|e| format!("Error al hashear: {}", e))?.to_string();
-    println!("datos recibidos: {}", picker);
-    Ok(picker)
+    let hash = argon2.hash_password(password.as_bytes(), &salt).map_err(|e| format!("Error al hashear: {}", e))?.to_string();
+    println!("datos recibidos: {}", hash);
+    Ok(hash)
   }
-  fn checkpicker(&mut self, picker_almacenado: String) -> Result<bool, String> {
+  fn verify_password(&mut self, stored_hash: String) -> Result<bool, String> {
     let argon2 =Argon2::default();
-    let picker = PasswordHash::new(&picker_almacenado).map_err(|e| format!("Error al leer hash: {}", e))?;
-    self.pickers = picker_almacenado.clone();
-    Ok(argon2.verify_password(self.pickerp.as_bytes(), &picker).is_ok())
+    let parsed = PasswordHash::new(&stored_hash).map_err(|e| format!("Error al leer hash: {}", e))?;
+    self.stored_hash = stored_hash.clone();
+    Ok(argon2.verify_password(self.password.as_bytes(), &parsed).is_ok())
   }
-  fn generatepickerk(&mut self) -> Result<Vec<u8>, String>{
-    let mut pickerk = vec![0u8; 32];
-    OsRng.fill_bytes(&mut pickerk);
-    self.saltk = pickerk.clone();
-    Ok(pickerk)
+  fn generate_aes_key(&mut self) -> Result<Vec<u8>, String>{
+    let mut key = vec![0u8; 32];
+    OsRng.fill_bytes(&mut key);
+    self.aes_key = key.clone();
+    Ok(key)
   }
-  fn generatepickern(&mut self) -> Result<[u8; 12], String>{
-    let mut pickern= [0u8; 12];
-    OsRng.fill_bytes(&mut pickern);
-    Ok(pickern)
+  fn generate_nonce(&mut self) -> Result<[u8; 12], String>{
+    let mut nonce= [0u8; 12];
+    OsRng.fill_bytes(&mut nonce);
+    Ok(nonce)
     }
-  fn ecppicker(&mut self) -> Result<Vec<u8>, String>{
-    let pickern = self.generatepickern()?;
-    let pickerno = GenericArray::from_slice(&pickern);
-    let picker = &self.saltk[..];
-    let pickerc = Aes256Gcm:: new_from_slice(picker).map_err(|e| format!("Error key: {}", e))?;
-    let ecppicker = pickerc.encrypt(pickerno, self.pickerp.as_bytes()).map_err(|e| format!("Error Encrypt {}",e))?;
+  fn encrypt_password(&mut self) -> Result<Vec<u8>, String>{
+    let nonce = self.generate_nonce()?;
+    let nonce_ga = GenericArray::from_slice(&nonce);
+    let key = &self.aes_key[..];
+    let cipher = Aes256Gcm:: new_from_slice(key).map_err(|e| format!("Error key: {}", e))?;
+    let encrypted = cipher.encrypt(nonce_ga, self.password.as_bytes()).map_err(|e| format!("Error Encrypt {}",e))?;
     let mut resultado= Vec::new();
-    resultado.extend_from_slice(&pickern);
-    resultado.extend_from_slice(&self.saltk);
-    resultado.extend_from_slice(&ecppicker);
+    resultado.extend_from_slice(&nonce);
+    resultado.extend_from_slice(&self.aes_key);
+    resultado.extend_from_slice(&encrypted);
     Ok(resultado)
   }
-  fn save(&mut self) -> Result<Vec<u8>, String>{
+  fn save_password_file(&mut self) -> Result<Vec<u8>, String>{
     let ruta=Path::new("config").join("users").join(&self.user).join("password");
-    let data = self.ecppicker().map_err(|e|format!("Data not upload by {}",e))?;
+    let data = self.encrypt_password().map_err(|e|format!("Data not upload by {}",e))?;
     let mut file = File::create(&ruta).map_err(|e| format!("File not created by {}", e))?;
     file.write_all(&data).map_err(|e| format!("File couldn't be written {}", e))?;
     Ok(data)
   }
+}
+#[tauri::command]
+async fn save_password(estado: tauri::State<'_, Arc<Mutex<PasswordManager>>>, password: String, usuario: String)->Result< (),String> {
+  let mut manager = estado.lock().await;
+  let pass=manager.hash_password(password, usuario).map_err(|e| format!("Error al iniciar picker: {}", e));
+  let aes_key=manager.generate_aes_key().map_err(|e| format!("Error al generar pickerk: {}", e));
+  let nonce = manager.generate_nonce().map_err(|e| format!("Error al generar el nonce {}", e));
+  manager.save_password_file().map_err(|e| format!("Error al guardar archivo: {}", e));
+  Ok(())
+
 }

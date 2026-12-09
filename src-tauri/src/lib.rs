@@ -1,5 +1,6 @@
 use aes_gcm::aead::generic_array::GenericArray;
 use futures_util::stream::SplitSink;
+use tauri::menu::NativeIcon::UserGroup;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 use tokio_tungstenite::tungstenite::Message;
@@ -121,7 +122,7 @@ struct Connect {
   async fn connect_websocket(handle: tauri::AppHandle)->Result<Connect, String>{
     let ws = match connect_async("ws://localhost:8765").await{
       Ok((con,_res) ) => con,
-      Err(e) => return Err(format!("cannot connec: {}",e)),
+      Err(e) => return Err(format!("cannot connect: {}",e)),
     };
     let (send, get) = ws.split();
     Ok(Connect{
@@ -161,6 +162,7 @@ struct PasswordManager{
   user: String,
   aes_key: Vec<u8>,
   stored_hash: String,
+  stored_encrypted: Vec<u8>,
 }
 impl PasswordManager {
   fn new(user: String) -> Self {
@@ -169,21 +171,24 @@ impl PasswordManager {
       user: user,
       aes_key: Vec::new(),
       stored_hash: String::new(),
+      stored_encrypted: Vec::new(),
     }
   }
-  fn hash_password(&mut self, password: String, user: String ) -> Result<String, String> {
+  fn save_user(&mut self, password: String, user: String) {
     self.password = password.clone();
     self.user = user.clone();
+  }
+  fn hash_password(&mut self) -> Result<String, String> {
     let salt = SaltString::generate(&mut OsRng);
     let argon2 = Argon2::default();
-    let hash = argon2.hash_password(password.as_bytes(), &salt).map_err(|e| format!("Error al hashear: {}", e))?.to_string();
+    let hash = argon2.hash_password(self.password.as_bytes(), &salt).map_err(|e| format!("Error al hashear: {}", e))?.to_string();
+    self.stored_hash = hash.clone();
     println!("datos recibidos: {}", hash);
     Ok(hash)
   }
-  fn verify_password(&mut self, stored_hash: String) -> Result<bool, String> {
+  fn verify_password(&mut self) -> Result<bool, String> {
     let argon2 =Argon2::default();
-    let parsed = PasswordHash::new(&stored_hash).map_err(|e| format!("Error al leer hash: {}", e))?;
-    self.stored_hash = stored_hash.clone();
+    let parsed = PasswordHash::new(&self.stored_hash).map_err(|e| format!("Error al leer hash: {}", e))?;
     Ok(argon2.verify_password(self.password.as_bytes(), &parsed).is_ok())
   }
   fn generate_aes_key(&mut self) -> Result<Vec<u8>, String>{
@@ -216,14 +221,17 @@ impl PasswordManager {
     file.write_all(&data).map_err(|e| format!("File couldn't be written {}", e))?;
     Ok(data)
   }
+  // fn decrypt_password(&mut self) -> Result<Vec<u8>, String>{
+  //   println!("decrypting password for user: {}", self.user);
+  // }
 }
 #[tauri::command]
 async fn save_password(estado: tauri::State<'_, Arc<Mutex<PasswordManager>>>, password: String, usuario: String)->Result< (),String> {
   let mut manager = estado.lock().await;
-  let pass=manager.hash_password(password, usuario).map_err(|e| format!("Error al iniciar picker: {}", e));
+  manager.save_user(password, usuario);
+  let pass=manager.hash_password().map_err(|e| format!("Error al iniciar picker: {}", e));
   let aes_key=manager.generate_aes_key().map_err(|e| format!("Error al generar pickerk: {}", e));
   let nonce = manager.generate_nonce().map_err(|e| format!("Error al generar el nonce {}", e));
   manager.save_password_file().map_err(|e| format!("Error al guardar archivo: {}", e));
   Ok(())
-
 }
